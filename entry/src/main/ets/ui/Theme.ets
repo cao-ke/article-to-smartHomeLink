@@ -1,0 +1,9 @@
+export const INK: string = '#172C23';
+export const MUTED: string = '#53645B';
+export const BG: string = '#F3F3E9';
+export const CARD: string = '#FFFFFF';
+export const DARK: string = '#18372B';
+export const ACCENT: string = '#D4F98D';
+export const SOFT: string = '#E9EEE4';
+export const DANGER: string = '#A92F25';
+export const SOFT_DANGER: string = '#FBE8E1';

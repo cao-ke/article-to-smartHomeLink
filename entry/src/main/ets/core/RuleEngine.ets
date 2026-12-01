@@ -1,0 +1,127 @@
+import {
+  Condition, Device, DeviceId, Environment, FIELDS, OPERATORS, Rule, RuleMemory, Snapshot,
+  SMOKE_CLEAR, SMOKE_TRIGGER, createSafetyRule, deviceStateText, fieldValue, formatValue, isSafetyDevice
+} from './Model';
+import { writeLog } from './Logs';
+
+export function compare(actual: number, condition: Condition): boolean {
+  switch (condition.operator) {
+    case 'eq': return actual === condition.value;
+    case 'ne': return actual !== condition.value;
+    case 'lt': return actual < condition.value;
+    case 'le': return actual <= condition.value;
+    case 'gt': return actual > condition.value;
+    case 'ge': return actual >= condition.value;
+  }
+}
+
+export function matches(rule: Rule, environment: Environment): boolean {
+  if (rule.conditions.length === 0) return false;
+  const check = (condition: Condition): boolean => compare(fieldValue(environment, condition.field), condition);
+  return rule.combination === 'AND' ? rule.conditions.every(check) : rule.conditions.some(check);
+}
+
+export function describeCondition(condition: Condition, environment?: Environment): string {
+  const field = FIELDS.find(item => item.id === condition.field);
+  const operator = OPERATORS.find(item => item.id === condition.operator);
+  const target = formatValue(condition.field, condition.value);
+  let text = (field?.label ?? condition.field) + ' ' + (operator?.label ?? condition.operator) + ' ' + target;
+  if (environment) {
+    const actual = fieldValue(environment, condition.field);
+    text += '（实际 ' + formatValue(condition.field, actual) + '，' + (compare(actual, condition) ? '满足' : '不满足') + '）';
+  }
+  return text;
+}
+
+function memoryFor(state: Snapshot, rule: Rule): RuleMemory {
+  let item = state.memory.find(entry => entry.ruleId === rule.id);
+  if (!item) {
+    item = { ruleId: rule.id, handled: false, lastAt: -1 };
+    state.memory.push(item);
+  }
+  return item;
+}
+
+function updateSafety(state: Snapshot): boolean {
+  const released = state.smokeActive && state.environment.smoke <= SMOKE_CLEAR;
+  if (released) {
+    state.smokeActive = false;
+    const alarm = state.devices.find(device => device.id === 'alarm');
+    if (alarm) alarm.on = false;
+    writeLog(state, 'rule', '烟雾保护解除',
+      '实际烟雾 ' + state.environment.smoke + ' ppm ≤ ' + SMOKE_CLEAR + ' ppm，报警器关闭，排风扇可继续排烟。');
+  }
+  if (!state.smokeActive && state.environment.smoke < SMOKE_TRIGGER) return released;
+
+  const starting = !state.smokeActive;
+  state.smokeActive = true;
+  const rule = createSafetyRule();
+  const results: string[] = [];
+  for (const device of state.devices) {
+    if (!isSafetyDevice(device.id)) continue;
+    const changed = !device.on;
+    device.on = true;
+    if (starting || changed) {
+      results.push(device.name + (changed ? '开启成功' : '已开启') + (device.locked ? '，安全保护覆盖手动锁定' : ''));
+    }
+  }
+  if (results.length > 0) {
+    const reason = starting ? describeCondition(rule.conditions[0], state.environment) :
+      '恢复保护中的设备，实际烟雾 ' + state.environment.smoke + ' ppm';
+    writeLog(state, 'rule', rule.name, reason + '\n' + results.join('；'));
+  }
+  return released;
+}
+
+interface Claim {
+  deviceId: DeviceId;
+  ruleName: string;
+}
+
+export function evaluateRules(state: Snapshot): void {
+  const released = updateSafety(state);
+  const claims: Claim[] = [];
+  if (state.smokeActive) claims.push({ deviceId: 'fan', ruleName: '烟雾安全联动' });
+  if (state.smokeActive || released) claims.push({ deviceId: 'alarm', ruleName: '烟雾安全联动' });
+
+  const sorted = state.rules.slice().sort((left: Rule, right: Rule) => right.priority - left.priority);
+  for (const rule of sorted) {
+    const memory = memoryFor(state, rule);
+    if (!rule.enabled || !matches(rule, state.environment)) {
+      memory.handled = false;
+      continue;
+    }
+    if (!memory.handled && memory.lastAt >= 0 && state.elapsed - memory.lastAt < rule.cooldown) continue;
+
+    const results: string[] = [];
+    for (const action of rule.actions) {
+      const device = state.devices.find((item: Device) => item.id === action.deviceId);
+      if (!device) {
+        results.push(action.deviceId + '：失败，找不到设备');
+        continue;
+      }
+      const existing = claims.find(claim => claim.deviceId === action.deviceId);
+      if (existing) {
+        results.push(device.name + '：跳过，由「' + existing.ruleName + '」优先控制');
+        continue;
+      }
+      claims.push({ deviceId: action.deviceId, ruleName: rule.name });
+      if (memory.handled) continue;
+      const operation = deviceStateText(device.id, action.on);
+      if (device.locked) {
+        results.push(device.name + '：' + operation + '失败，设备已手动锁定');
+      } else if (device.on === action.on) {
+        results.push(device.name + '：' + operation + '目标已满足');
+      } else {
+        device.on = action.on;
+        results.push(device.name + '：' + operation + '成功');
+      }
+    }
+    if (!memory.handled) {
+      memory.handled = true;
+      memory.lastAt = state.elapsed;
+      const reason = rule.conditions.map(condition => describeCondition(condition, state.environment)).join(' · ');
+      writeLog(state, 'rule', rule.name, rule.combination + '｜' + reason + '\n' + results.join('；'));
+    }
+  }
+}

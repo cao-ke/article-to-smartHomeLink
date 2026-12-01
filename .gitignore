@@ -1,0 +1,6 @@
+.hvigor/
+.idea/
+.preview/
+**/build/
+**/oh_modules/
+local.properties
