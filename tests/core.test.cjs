@@ -8,6 +8,9 @@ const { Dormitory } = require('./Dormitory');
 const { SnapshotStore } = require('./SnapshotStore');
 const { createSnapshot } = require('./Defaults');
 const { compare, matches } = require('./RuleEngine');
+const { trialRule } = require('./RuleTrial');
+const { replayScript } = require('./Replay');
+const { demoScript } = require('./Scenarios');
 
 function device(app, id) {
   return app.state.devices.find((item) => item.id === id);
@@ -25,6 +28,93 @@ function draft(overrides = {}) {
     ...overrides
   };
 }
+
+test('规则试跑展示实际条件及手动锁定，正式状态保持一致', () => {
+  const app = new Dormitory();
+  app.toggleLock('curtain');
+  const before = structuredClone(app.state);
+  const unmatched = trialRule(app.state, draft());
+  assert.match(unmatched.status, /条件未满足/);
+  assert.match(unmatched.conditions[0], /实际 24 °C，不满足/);
+  const matched = trialRule(app.state, draft(), 3);
+  assert.match(matched.conditions[0], /实际 33 °C，满足/);
+  assert.match(matched.actions[0], /设备已手动锁定/);
+  assert.deepEqual(app.state, before);
+});
+
+test('规则试跑复用普通优先级和烟雾保护冲突处理', () => {
+  const app = new Dormitory();
+  const awayTrial = trialRule(app.state, draft({
+    conditions: [{ field: 'occupied', operator: 'eq', value: 0 }],
+    actions: [{ deviceId: 'light', on: true }]
+  }), 2);
+  assert.match(awayTrial.actions[0], /无人节能.*优先控制/);
+  const smokeTrial = trialRule(app.state, draft({
+    priority: 99, conditions: [{ field: 'smoke', operator: 'ge', value: 80 }],
+    actions: [{ deviceId: 'fan', on: false }]
+  }), 5);
+  assert.equal(smokeTrial.smokeActive, true);
+  assert.match(smokeTrial.actions[0], /烟雾安全联动.*优先控制/);
+  assert.equal(device(app, 'fan').on, false);
+});
+
+test('已有规则试跑沿用命中和冷却记录', () => {
+  const app = new Dormitory();
+  app.saveRule(draft({ cooldown: 3 }));
+  app.applyPreset(3);
+  const saved = app.state.rules.find((item) => item.name === '测试规则');
+  assert.match(trialRule(app.state, saved).status, /本轮条件已命中/);
+  app.applyPreset(0);
+  assert.match(trialRule(app.state, saved, 3).status, /冷却中，还需 3 个模拟分钟/);
+  assert.match(trialRule(app.state, { ...saved, enabled: false }, 3).status, /规则已停用/);
+  assert.equal(app.state.rules.find((item) => item.id === saved.id).enabled, true);
+});
+
+test('场景重放可重复生成读数和事件，也能用改动后的规则比较', () => {
+  const app = new Dormitory();
+  const original = structuredClone(app.state);
+  const result = replayScript(demoScript(), app.state.rules);
+  assert.equal(result.error, '');
+  assert.equal(result.samples.length, 19);
+  assert.equal(result.samples[4].temperature, 31.4);
+  assert.ok(result.samples[0].events.some((item) => item.title === '高温制冷'));
+  assert.ok(result.samples[5].events.some((item) => item.title === '无人节能'));
+  assert.equal(result.samples[8].smoke, 108);
+  assert.ok(result.samples[8].events.some((item) => item.title === '烟雾安全联动'));
+  assert.equal(result.samples[17].smoke, 36);
+  assert.ok(result.samples[17].events.some((item) => item.title === '烟雾保护解除'));
+  assert.deepEqual(replayScript(demoScript(), app.state.rules), result);
+  assert.deepEqual(app.state, original);
+  const noCooling = app.state.rules.filter((item) => item.id !== 'cool');
+  assert.equal(replayScript(demoScript(), noCooling).samples[4].temperature, 33);
+});
+
+test('场景脚本拒绝同分钟事件和越界时间，支持编辑、删除和跨版本恢复', () => {
+  const app = new Dormitory();
+  let raw;
+  const store = new SnapshotStore({ read: () => raw, write: (content) => raw = content });
+  const script = demoScript();
+  assert.match(app.saveScript({ ...script, events: [{ at: 0, preset: 1 }, { at: 0, preset: 3 }] }), /仅可/);
+  assert.match(app.saveScript({ ...script, duration: 2 }), /事件分钟/);
+  assert.equal(app.saveScript({ ...script, events: script.events.slice().reverse() }), '');
+  assert.deepEqual(app.state.scripts[0].events, script.events);
+  assert.equal(app.saveScript({ ...app.state.scripts[0], name: '自定义脚本' }), '');
+  store.save(app.state);
+  const restored = new Dormitory(store.load());
+  assert.deepEqual(restored.state.scripts, app.state.scripts);
+  restored.deleteScript(restored.state.scripts[0].id);
+  assert.equal(restored.state.scripts.length, 0);
+
+  const older = structuredClone(app.state);
+  delete older.scripts;
+  delete older.nextScript;
+  raw = JSON.stringify(older);
+  const migrated = store.load();
+  assert.deepEqual(migrated.environment, older.environment);
+  assert.deepEqual(migrated.logs, older.logs);
+  assert.deepEqual(migrated.scripts, []);
+  assert.equal(migrated.nextScript, 1);
+});
 
 test('六种运算符及阈值边界', () => {
   const expectations = { eq: [false, true, false], ne: [true, false, true], lt: [true, false, false],

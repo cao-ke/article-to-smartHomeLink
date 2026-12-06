@@ -2,6 +2,7 @@ import {
   Device, FIELDS, LogEntry, Rule, RuleMemory, SAFETY_ID, Snapshot, createDevices, fieldValue, validateRule
 } from './Model';
 import { createSnapshot } from './Defaults';
+import { MAX_SCRIPTS, validateScript } from './Scenarios';
 
 export interface SnapshotStorage {
   read(): string | null;
@@ -80,6 +81,21 @@ function decodeSnapshot(raw: string): Snapshot {
   for (const entry of state.logs) {
     validateLog(entry, previous, state.elapsed);
     previous = entry.id;
+  }
+  // Older snapshots predate scene scripts.
+  if (state.scripts === undefined && state.nextScript === undefined) {
+    state.scripts = [];
+    state.nextScript = 1;
+  }
+  if (!Array.isArray(state.scripts) || state.scripts.length > MAX_SCRIPTS || !isSequence(state.nextScript, 1)) {
+    throw new Error('场景脚本存档无效');
+  }
+  const scriptIds: string[] = [];
+  for (const script of state.scripts) {
+    if (!script || typeof script.id !== 'string' || !/^script-[1-9][0-9]*$/.test(script.id) ||
+      scriptIds.includes(script.id) || !isSequence(state.nextScript, Number(script.id.slice(7)) + 1) ||
+      validateScript(script)) throw new Error('场景脚本存档无效');
+    scriptIds.push(script.id);
   }
   return state;
 }

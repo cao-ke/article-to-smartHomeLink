@@ -1,9 +1,12 @@
-import { DeviceId, Field, Rule, Snapshot, cloneRule } from '../core/Model';
+import { DeviceId, Field, Rule, SceneScript, Snapshot, cloneRule } from '../core/Model';
 import { createSnapshot } from '../core/Defaults';
+import { ReplayResult, replayScript } from '../core/Replay';
+import { TrialResult, trialRule } from '../core/RuleTrial';
 import { session } from '../platform/Session';
 import { Overview } from '../ui/Overview';
 import { DevicePanel } from '../ui/DevicePanel';
 import { SimulationPanel } from '../ui/SimulationPanel';
+import { ScenariosPanel } from '../ui/ScenariosPanel';
 import { RulesPanel } from '../ui/RulesPanel';
 import { RuleEditor, emptyDraft } from '../ui/RuleEditor';
 import { LogPanel } from '../ui/LogPanel';
@@ -26,6 +29,7 @@ struct Index {
   @State resetConfirm: boolean = false;
   @State active: number = 0;
   @State editing: boolean = false;
+  @State scenarios: boolean = false;
   private initial: Rule = emptyDraft();
   private scroller: Scroller = new Scroller();
 
@@ -44,6 +48,10 @@ struct Index {
       this.scroller.scrollEdge(Edge.Top);
       return true;
     }
+    if (this.scenarios) {
+      this.go(3);
+      return true;
+    }
     return false;
   }
 
@@ -57,6 +65,7 @@ struct Index {
   private go(index: number): void {
     this.active = index;
     this.editing = false;
+    this.scenarios = false;
     this.scroller.scrollEdge(Edge.Top);
   }
 
@@ -88,6 +97,7 @@ struct Index {
       RuleEditor({
         initial: this.initial,
         onCancel: () => this.go(2),
+        onTrial: (rule: Rule, preset: number): TrialResult => trialRule(session.dormitory.state, rule, preset),
         onSave: (rule: Rule): string => {
           const error = session.dormitory.saveRule(rule);
           if (!error) {
@@ -95,6 +105,25 @@ struct Index {
             this.go(2);
           }
           return error;
+        }
+      })
+    } else if (this.scenarios) {
+      ScenariosPanel({
+        scripts: this.data.scripts,
+        onBack: () => this.go(3),
+        onReplay: (script: SceneScript): ReplayResult => {
+          const result = replayScript(script, session.dormitory.state.rules);
+          if (!result.error) this.scroller.scrollEdge(Edge.Top);
+          return result;
+        },
+        onSave: (script: SceneScript): string => {
+          const error = session.dormitory.saveScript(script);
+          if (!error) session.commit();
+          return error;
+        },
+        onDelete: (id: string): void => {
+          session.dormitory.deleteScript(id);
+          session.commit();
         }
       })
     } else if (this.active === 0) {
@@ -130,6 +159,10 @@ struct Index {
     } else if (this.active === 3) {
       SimulationPanel({
         data: this.data,
+        onScenarios: (): void => {
+          this.scenarios = true;
+          this.scroller.scrollEdge(Edge.Top);
+        },
         onPreset: (index: number): void => {
           session.dormitory.applyPreset(index);
           session.commit();
@@ -162,7 +195,8 @@ struct Index {
     Column() {
       Column({ space: 4 }) {
         Text('智舍联动').fontSize(14).fontWeight(FontWeight.Medium).fontColor(DARK)
-        Text(this.editing ? (this.initial.id ? '编辑规则' : '新建规则') : HEADINGS[this.active])
+        Text(this.editing ? (this.initial.id ? '编辑规则' : '新建规则') :
+          (this.scenarios ? '场景脚本' : HEADINGS[this.active]))
           .fontSize(30).fontWeight(FontWeight.Bold).fontColor(INK)
       }.width('100%').constraintSize({ maxWidth: 650 }).alignItems(HorizontalAlign.Start)
         .padding({ top: 14, left: 18, right: 18, bottom: 12 })

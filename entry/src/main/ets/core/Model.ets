@@ -60,6 +60,18 @@ export interface Settings {
   autoAdvance: boolean;
 }
 
+export interface SceneEvent {
+  at: number;
+  preset: number;
+}
+
+export interface SceneScript {
+  id: string;
+  name: string;
+  duration: number;
+  events: SceneEvent[];
+}
+
 export interface Snapshot {
   version: number;
   environment: Environment;
@@ -72,6 +84,8 @@ export interface Snapshot {
   nextRule: number;
   nextLog: number;
   smokeActive: boolean;
+  scripts: SceneScript[];
+  nextScript: number;
 }
 
 export interface FieldInfo {

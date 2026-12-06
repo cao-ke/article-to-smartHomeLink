@@ -32,6 +32,7 @@ export struct SimulationPanel {
   onSetting: (on: boolean) => void = () => {};
   onField: (id: Field, value: number) => void = () => {};
   onStep: (minutes: number) => void = () => {};
+  onScenarios: () => void = () => {};
 
   private applyTime(): void {
     const time = this.timeInput.trim();
@@ -63,7 +64,11 @@ export struct SimulationPanel {
 
   build() {
     Column({ space: 14 }) {
-      Text('场景预设').sectionTitle()
+      Row() {
+        Text('场景预设').sectionTitle()
+        Blank()
+        Button('场景脚本').quietButton().onClick(() => this.onScenarios())
+      }.width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(PRESETS, (item: Preset, index: number) => {
           Button(item.name).quietButton().width('30%').margin({ right: '3%', bottom: 8 })

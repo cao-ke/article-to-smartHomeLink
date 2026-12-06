@@ -78,7 +78,13 @@ interface Claim {
   ruleName: string;
 }
 
-export function evaluateRules(state: Snapshot): void {
+export interface RuleTrace {
+  ruleId: string;
+  status: string;
+  actions: string[];
+}
+
+export function evaluateRules(state: Snapshot, trace?: RuleTrace): void {
   const released = updateSafety(state);
   const claims: Claim[] = [];
   if (state.smokeActive) claims.push({ deviceId: 'fan', ruleName: '烟雾安全联动' });
@@ -87,11 +93,17 @@ export function evaluateRules(state: Snapshot): void {
   const sorted = state.rules.slice().sort((left: Rule, right: Rule) => right.priority - left.priority);
   for (const rule of sorted) {
     const memory = memoryFor(state, rule);
+    const report = trace?.ruleId === rule.id ? trace : undefined;
     if (!rule.enabled || !matches(rule, state.environment)) {
       memory.handled = false;
+      if (report) report.status = rule.enabled ? '条件未满足' : '规则已停用';
       continue;
     }
-    if (!memory.handled && memory.lastAt >= 0 && state.elapsed - memory.lastAt < rule.cooldown) continue;
+    const remaining = memory.lastAt < 0 ? 0 : rule.cooldown - (state.elapsed - memory.lastAt);
+    if (!memory.handled && remaining > 0) {
+      if (report) report.status = '冷却中，还需 ' + remaining + ' 个模拟分钟';
+      continue;
+    }
 
     const results: string[] = [];
     for (const action of rule.actions) {
@@ -116,6 +128,10 @@ export function evaluateRules(state: Snapshot): void {
         device.on = action.on;
         results.push(device.name + '：' + operation + '成功');
       }
+    }
+    if (report) {
+      report.status = memory.handled ? '本轮条件已命中，等待条件恢复' : '条件满足，已评估动作';
+      if (!memory.handled) report.actions = results;
     }
     if (!memory.handled) {
       memory.handled = true;

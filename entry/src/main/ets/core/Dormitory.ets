@@ -1,11 +1,12 @@
 import {
   DeviceId, Environment, FIELDS, Field, Rule, Snapshot, cloneRule, deviceStateText, fieldValue, formatValue, isSafetyDevice,
-  validateRule
+  SceneScript, validateRule
 } from './Model';
 import { createSnapshot } from './Defaults';
 import { PRESETS, advanceEnvironment, copyEnvironment } from './Simulator';
 import { evaluateRules } from './RuleEngine';
 import { writeLog } from './Logs';
+import { MAX_SCRIPTS, copyScript, validateScript } from './Scenarios';
 
 export class Dormitory {
   readonly state: Snapshot;
@@ -125,5 +126,29 @@ export class Dormitory {
 
   clearLogs(): void {
     this.state.logs = [];
+  }
+
+  saveScript(draft: SceneScript): string {
+    const error = validateScript(draft);
+    if (error) return error;
+    const index = this.state.scripts.findIndex(item => item.id === draft.id);
+    if (draft.id && index < 0) return '找不到要编辑的脚本';
+    const script = copyScript(draft);
+    if (index < 0) {
+      if (this.state.scripts.length >= MAX_SCRIPTS) return '最多保存 12 个场景脚本';
+      script.id = 'script-' + this.state.nextScript++;
+      this.state.scripts.push(script);
+    } else {
+      this.state.scripts[index] = script;
+    }
+    writeLog(this.state, 'config', '保存场景脚本 · ' + script.name, '共 ' + script.events.length + ' 项预设事件');
+    return '';
+  }
+
+  deleteScript(id: string): void {
+    const script = this.state.scripts.find(item => item.id === id);
+    if (!script) return;
+    this.state.scripts = this.state.scripts.filter(item => item.id !== id);
+    writeLog(this.state, 'config', '删除场景脚本 · ' + script.name, '已移除保存的脚本');
   }
 }

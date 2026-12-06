@@ -35,6 +35,6 @@ export function createSnapshot(): Snapshot {
   return {
     version: 1, environment: copyEnvironment(PRESETS[0].environment), devices: createDevices(),
     rules: createDefaultRules(), memory: [], logs: [], settings: { autoAdvance: false },
-    elapsed: 0, nextRule: 1, nextLog: 1, smokeActive: false
+    elapsed: 0, nextRule: 1, nextLog: 1, smokeActive: false, scripts: [], nextScript: 1
   };
 }

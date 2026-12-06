@@ -1,4 +1,6 @@
 import { Action, Condition, Device, FIELDS, Field, OPERATORS, Rule, cloneRule, createDevices } from '../core/Model';
+import { TrialResult } from '../core/RuleTrial';
+import { PRESETS } from '../core/Simulator';
 import { MUTED, CARD, DARK, DANGER, INK, SOFT } from './Theme';
 
 @Extend(Button)
@@ -37,9 +39,14 @@ export struct RuleEditor {
   @State priority: string = '';
   @State cooldown: string = '';
   @State error: string = '';
+  @State trialPreset: number = -1;
+  @State trialSource: string = '';
+  @State trial: TrialResult = { error: '', status: '', conditions: [], actions: [], smokeActive: false };
   private devices: Device[] = createDevices();
   onCancel: () => void = () => {};
   onSave: (rule: Rule) => string = () => '';
+  onTrial: (rule: Rule, preset: number) => TrialResult =
+    () => ({ error: '试跑不可用', status: '', conditions: [], actions: [], smokeActive: false });
 
   aboutToAppear(): void {
     this.draft = cloneRule(this.initial);
@@ -84,22 +91,41 @@ export struct RuleEditor {
       !this.draft.actions.some(item => item.deviceId === device.id));
   }
 
-  private save(): void {
+  private readDraft(): Rule | undefined {
     const next = cloneRule(this.draft);
     if (!/^\d+$/.test(this.priority.trim()) || !/^\d+$/.test(this.cooldown.trim())) {
       this.error = '请输入整数优先级和冷却时间';
-      return;
+      return undefined;
     }
     next.priority = Number(this.priority);
     next.cooldown = Number(this.cooldown);
     for (let index = 0; index < next.conditions.length; index++) {
       if (!/^\d+(\.\d+)?$/.test(this.inputs[index]?.trim() ?? '')) {
         this.error = '条件 ' + (index + 1) + ' 需要有效阈值';
-        return;
+        return undefined;
       }
       next.conditions[index].value = Number(this.inputs[index]);
     }
-    this.error = this.onSave(next);
+    this.error = '';
+    return next;
+  }
+
+  private save(): void {
+    const rule = this.readDraft();
+    if (rule) this.error = this.onSave(rule);
+  }
+
+  private runTrial(): void {
+    const rule = this.readDraft();
+    if (!rule) return;
+    this.trialSource = PRESETS[this.trialPreset]?.name ?? '当前环境';
+    this.trial = this.onTrial(rule, this.trialPreset);
+    this.error = this.trial.error;
+  }
+
+  private trialOptions(): SelectOption[] {
+    const options: SelectOption[] = [{ value: '当前环境' }];
+    return options.concat(PRESETS.map((item): SelectOption => ({ value: item.name })));
   }
 
   @Builder
@@ -214,6 +240,28 @@ export struct RuleEditor {
       if (this.draft.actions.length < this.devices.length) {
         Button('添加动作').quietButton().onClick(() => this.addAction())
       }
+      Column({ space: 8 }) {
+        Text('规则试跑').sectionTitle()
+        Text('试跑使用临时状态。已有规则沿用当前冷却和命中记录。').detailText()
+        Row({ space: 8 }) {
+          Select(this.trialOptions()).value(this.trialOptions()[this.trialPreset + 1].value)
+            .layoutWeight(1).onSelect((position: number) => this.trialPreset = position - 1)
+          Button('试跑草稿').quietButton().onClick(() => this.runTrial())
+        }.width('100%')
+        if (this.trial.status) {
+          Text('上次试跑 · ' + this.trialSource).fontSize(15).fontWeight(FontWeight.Medium).fontColor(INK)
+          Text(this.trial.status).detailText()
+          if (this.trial.smokeActive) {
+            Text('烟雾保护预计生效').fontSize(13).fontColor(DANGER)
+          }
+          ForEach(this.trial.conditions, (item: string) => {
+            Text(item).detailText()
+          }, (item: string, index: number) => index + ':' + item)
+          ForEach(this.trial.actions, (item: string) => {
+            Text(item).detailText()
+          }, (item: string, index: number) => index + ':' + item)
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(14).backgroundColor(CARD).borderRadius(14)
       if (this.error) {
         Text(this.error).fontSize(14).fontColor(DANGER)
       }
