@@ -1,5 +1,5 @@
 import { Field, LogEntry, clock, formatValue } from '../core/Model';
-import { ReplayResult } from '../core/Replay';
+import { CheckResult, ReplayResult } from '../core/Replay';
 import { ACCENT, CARD, DARK, DANGER, INK, MUTED, SOFT } from './Theme';
 
 const METRICS: Field[] = ['temperature', 'humidity', 'smoke'];
@@ -11,7 +11,7 @@ const BOTTOM: number = 24;
 
 @Component
 export struct ReplayChart {
-  @Prop @Watch('resultChanged') result: ReplayResult = { name: '', error: '', samples: [] };
+  @Prop @Watch('resultChanged') result: ReplayResult = { name: '', error: '', samples: [], checks: [] };
   @State metric: number = 0;
   @State selected: number = -1;
   private canvasReady: boolean = false;
@@ -22,7 +22,7 @@ export struct ReplayChart {
   }
 
   private resultChanged(): void {
-    this.selected = this.result.samples.findIndex(sample => sample.events.length > 0);
+    this.selected = this.markers()[0] ?? -1;
     this.redraw();
   }
 
@@ -45,7 +45,9 @@ export struct ReplayChart {
   }
 
   private markers(): number[] {
-    return this.result.samples.filter(item => item.events.length > 0).map(item => item.elapsed);
+    return this.result.samples.filter(item =>
+      item.events.length > 0 || this.result.checks.some(check => check.minute === item.elapsed))
+      .map(item => item.elapsed);
   }
 
   private selectMarkerAt(x: number): void {
@@ -120,7 +122,7 @@ export struct ReplayChart {
             .backgroundColor(this.metric === index ? ACCENT : SOFT).onClick(() => this.selectMetric(index))
         }, (label: string) => label)
       }.width('100%')
-      Text('红点标记场景变更和规则事件。点红点或分钟按钮查看详情。')
+      Text('红点标记日志和验收点。点红点或分钟按钮查看详情。')
         .fontSize(12).fontColor(MUTED)
       Canvas(this.context)
         .width('100%').height(158).accessibilityText('重放曲线，可通过下方分钟按钮查看事件')
@@ -137,9 +139,27 @@ export struct ReplayChart {
             .margin({ right: 5, bottom: 5 }).onClick(() => this.selectMinute(minute))
         }, (minute: number) => minute.toString())
       }.width('100%')
+      if (this.result.checks.length > 0) {
+        Text('验收结果 · ' + this.result.checks.filter(check => check.passed).length + ' / ' +
+          this.result.checks.length + ' 通过').fontSize(16).fontWeight(FontWeight.Bold).fontColor(INK)
+        ForEach(this.result.checks, (check: CheckResult) => {
+          Column({ space: 3 }) {
+            Text('第 ' + check.minute + ' 分 · ' + check.target + ' · ' + (check.passed ? '通过' : '失败'))
+              .fontSize(13).fontWeight(FontWeight.Medium).fontColor(check.passed ? DARK : DANGER)
+            Text('预期 ' + check.expected + ' · 实际 ' + check.actual).fontSize(12).fontColor(MUTED)
+          }.width('100%').alignItems(HorizontalAlign.Start).padding(9).borderRadius(8)
+            .backgroundColor(this.selected === check.minute ? ACCENT : SOFT)
+            .accessibilityText('定位第 ' + check.minute + ' 分钟的' + check.target + '验收')
+            .onClick(() => this.selectMinute(check.minute))
+        }, (check: CheckResult, index: number) =>
+          index + ':' + check.minute + check.target + check.expected + check.actual)
+      }
       if (this.selected >= 0 && this.result.samples[this.selected]) {
         Text('第 ' + this.selected + ' 分 · ' + formatValue(METRICS[this.metric], this.values()[this.selected]))
           .fontSize(14).fontWeight(FontWeight.Medium).fontColor(INK)
+        if (this.result.samples[this.selected].events.length === 0) {
+          Text('这一分钟没有新的日志。').fontSize(12).fontColor(MUTED)
+        }
         ForEach(this.result.samples[this.selected].events, (event: LogEntry) => {
           Column({ space: 4 }) {
             Text(clock(event.minute) + ' · ' + event.title).fontSize(14).fontWeight(FontWeight.Medium).fontColor(INK)

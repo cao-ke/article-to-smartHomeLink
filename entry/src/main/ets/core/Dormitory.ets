@@ -59,6 +59,10 @@ export class Dormitory {
     const device = this.state.devices.find(item => item.id === id);
     if (!device) return;
     const operation = deviceStateText(id, !device.on);
+    if (device.offline) {
+      writeLog(this.state, 'manual', device.name + ' · ' + operation + '失败', '设备离线');
+      return;
+    }
     if (this.state.smokeActive && isSafetyDevice(id) && device.on) {
       writeLog(this.state, 'manual', device.name + ' · ' + operation + '失败',
         '烟雾保护生效，实际烟雾 ' + this.state.environment.smoke + ' ppm');
@@ -139,9 +143,19 @@ export class Dormitory {
       script.id = 'script-' + this.state.nextScript++;
       this.state.scripts.push(script);
     } else {
+      const baseline = this.state.scripts[index].baselineRules;
+      if (baseline) script.baselineRules = baseline;
       this.state.scripts[index] = script;
     }
     writeLog(this.state, 'config', '保存场景脚本 · ' + script.name, '共 ' + script.events.length + ' 项预设事件');
+    return '';
+  }
+
+  saveBaseline(id: string): string {
+    const script = this.state.scripts.find(item => item.id === id);
+    if (!script) return '找不到要保存基线的脚本';
+    script.baselineRules = this.state.rules.map((rule: Rule) => cloneRule(rule));
+    writeLog(this.state, 'config', '保存对比基线 · ' + script.name, '已复制当前规则及启停状态');
     return '';
   }
 

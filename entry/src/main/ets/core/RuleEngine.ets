@@ -1,17 +1,21 @@
 import {
-  Condition, Device, DeviceId, Environment, FIELDS, OPERATORS, Rule, RuleMemory, Snapshot,
+  Condition, Device, DeviceId, Environment, FIELDS, OPERATORS, Operator, Rule, RuleMemory, Snapshot,
   SMOKE_CLEAR, SMOKE_TRIGGER, createSafetyRule, deviceStateText, fieldValue, formatValue, isSafetyDevice
 } from './Model';
 import { writeLog } from './Logs';
 
 export function compare(actual: number, condition: Condition): boolean {
-  switch (condition.operator) {
-    case 'eq': return actual === condition.value;
-    case 'ne': return actual !== condition.value;
-    case 'lt': return actual < condition.value;
-    case 'le': return actual <= condition.value;
-    case 'gt': return actual > condition.value;
-    case 'ge': return actual >= condition.value;
+  return compareValue(actual, condition.operator, condition.value);
+}
+
+export function compareValue(actual: number, operator: Operator, expected: number): boolean {
+  switch (operator) {
+    case 'eq': return actual === expected;
+    case 'ne': return actual !== expected;
+    case 'lt': return actual < expected;
+    case 'le': return actual <= expected;
+    case 'gt': return actual > expected;
+    case 'ge': return actual >= expected;
   }
 }
 
@@ -59,6 +63,10 @@ function updateSafety(state: Snapshot): boolean {
   const results: string[] = [];
   for (const device of state.devices) {
     if (!isSafetyDevice(device.id)) continue;
+    if (device.offline) {
+      if (starting) results.push(device.name + '：开启失败，设备离线');
+      continue;
+    }
     const changed = !device.on;
     device.on = true;
     if (starting || changed) {
@@ -120,7 +128,9 @@ export function evaluateRules(state: Snapshot, trace?: RuleTrace): void {
       claims.push({ deviceId: action.deviceId, ruleName: rule.name });
       if (memory.handled) continue;
       const operation = deviceStateText(device.id, action.on);
-      if (device.locked) {
+      if (device.offline) {
+        results.push(device.name + '：' + operation + '失败，设备离线');
+      } else if (device.locked) {
         results.push(device.name + '：' + operation + '失败，设备已手动锁定');
       } else if (device.on === action.on) {
         results.push(device.name + '：' + operation + '目标已满足');

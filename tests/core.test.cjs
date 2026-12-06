@@ -9,8 +9,8 @@ const { SnapshotStore } = require('./SnapshotStore');
 const { createSnapshot } = require('./Defaults');
 const { compare, matches } = require('./RuleEngine');
 const { trialRule } = require('./RuleTrial');
-const { replayScript } = require('./Replay');
-const { demoScript } = require('./Scenarios');
+const { compareScriptRules, replayScript } = require('./Replay');
+const { demoScript, faultDemoScript } = require('./Scenarios');
 
 function device(app, id) {
   return app.state.devices.find((item) => item.id === id);
@@ -114,6 +114,97 @@ test('场景脚本拒绝同分钟事件和越界时间，支持编辑、删除�
   assert.deepEqual(migrated.logs, older.logs);
   assert.deepEqual(migrated.scripts, []);
   assert.equal(migrated.nextScript, 1);
+});
+
+test('验收点记录设备状态、读数和失败位置', () => {
+  const app = new Dormitory();
+  const demo = demoScript();
+  const result = replayScript(demo, app.state.rules);
+  assert.equal(result.checks.length, 6);
+  assert.ok(result.checks.every((check) => check.passed));
+  assert.ok(result.checks.some((check) => check.expected === '≤ 40 ppm' && check.actual === '36 ppm'));
+  app.toggleRule('cool');
+  const failed = replayScript(demo, app.state.rules).checks.filter((check) => !check.passed);
+  assert.deepEqual(failed, [{ minute: 0, target: '智能空调', expected: '开启', actual: '关闭', passed: false }]);
+});
+
+test('排风扇离线时报警继续运行，恢复后排烟并解除保护', () => {
+  const app = new Dormitory();
+  const before = structuredClone(app.state);
+  const { samples, checks } = replayScript(faultDemoScript(), app.state.rules);
+  const fan = (minute) => samples[minute].devices.find((item) => item.id === 'fan');
+  assert.equal(fan(0).on, false);
+  assert.equal(fan(0).offline, true);
+  assert.equal(samples[0].devices.find((item) => item.id === 'alarm').on, true);
+  assert.match(samples[0].events.find((event) => event.title === '烟雾安全联动').detail, /排风扇：开启失败，设备离线/);
+  assert.equal(samples[3].smoke, 108);
+  assert.equal(samples[4].smoke, 108);
+  assert.equal(fan(4).on, true);
+  assert.equal(fan(4).offline, false);
+  assert.equal(samples[5].smoke, 100);
+  assert.equal(samples[13].smoke, 36);
+  assert.ok(samples[13].events.some((event) => event.title === '烟雾保护解除'));
+  assert.equal(checks.filter((check) => !check.passed).length, 1);
+  assert.equal(checks.find((check) => !check.passed).actual, '关闭（离线）');
+  assert.deepEqual(app.state, before);
+});
+
+test('已运行的排风扇离线时停止反馈和避免重复错误日志', () => {
+  const app = new Dormitory();
+  const script = {
+    ...faultDemoScript(), checks: [],
+    faults: [{ at: 2, deviceId: 'fan', offline: true }, { at: 5, deviceId: 'fan', offline: false }]
+  };
+  const { samples } = replayScript(script, app.state.rules);
+  assert.equal(samples[2].smoke, 92);
+  assert.equal(samples[5].smoke, 92);
+  assert.equal(samples[6].smoke, 84);
+  assert.match(samples[2].events.find((event) => event.title === '排风扇离线').detail, /烟雾保护.*开启失败/);
+  assert.equal(samples.slice(3, 5).flatMap((sample) => sample.events).length, 0);
+});
+
+test('同一脚本的基线和当前规则可独立对比，基线随脚本保存', () => {
+  const app = new Dormitory();
+  assert.equal(app.saveScript(demoScript()), '');
+  const id = app.state.scripts[0].id;
+  assert.match(compareScriptRules(app.state.scripts[0], app.state.rules).error, /先保存/);
+  assert.equal(app.saveBaseline(id), '');
+  assert.equal(app.saveScript({ ...app.state.scripts[0], name: '对比演练', baselineRules: undefined }), '');
+  app.toggleRule('cool');
+  let raw = null;
+  const store = new SnapshotStore({ read: () => raw, write: (content) => raw = content });
+  store.save(app.state);
+  const restored = new Dormitory(store.load());
+  const script = restored.state.scripts[0];
+  assert.equal(script.baselineRules.find((rule) => rule.id === 'cool').enabled, true);
+  assert.equal(restored.state.rules.find((rule) => rule.id === 'cool').enabled, false);
+  const compared = compareScriptRules(script, restored.state.rules);
+  assert.deepEqual(compared.rows.find((row) => row.label === '空调运行'),
+    { label: '空调运行', baseline: '5 分钟', current: '0 分钟' });
+  assert.deepEqual(compared.rows.find((row) => row.label === '验收通过'),
+    { label: '验收通过', baseline: '6 / 6', current: '5 / 6' });
+  assert.deepEqual(compared.rows.find((row) => row.label === '首次开启空调'),
+    { label: '首次开启空调', baseline: '第 0 分钟', current: '未开启' });
+  assert.deepEqual(compared.rows.find((row) => row.label === '第 0 分 · 智能空调 · 开启'),
+    { label: '第 0 分 · 智能空调 · 开启', baseline: '通过 · 开启', current: '失败 · 关闭' });
+});
+
+test('上一版脚本可加载，拒绝无效验收条件及重复故障事件', () => {
+  const app = new Dormitory();
+  const original = demoScript();
+  assert.match(app.saveScript({ ...original, checks: [{ at: 19, target: 'smoke', operator: 'le', value: 40 }] }), /时长/);
+  assert.match(app.saveScript({ ...original, checks: [{ at: 0, target: 'fan', operator: 'lt', value: 1 }] }), /开启或关闭/);
+  assert.match(app.saveScript({ ...original, faults: [
+    { at: 0, deviceId: 'fan', offline: true }, { at: 0, deviceId: 'fan', offline: false }
+  ] }), /同一分钟/);
+  const oldState = structuredClone(app.state);
+  oldState.scripts = [{ id: 'script-1', name: original.name, duration: original.duration, events: original.events }];
+  oldState.nextScript = 2;
+  const store = new SnapshotStore({ read: () => JSON.stringify(oldState), write() {} });
+  const restored = store.load();
+  const replay = replayScript(restored.scripts[0], restored.rules);
+  assert.equal(replay.samples[17].smoke, 36);
+  assert.deepEqual(replay.checks, []);
 });
 
 test('六种运算符及阈值边界', () => {

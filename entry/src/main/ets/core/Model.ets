@@ -17,6 +17,7 @@ export interface Device {
   name: string;
   on: boolean;
   locked: boolean;
+  offline?: boolean;
 }
 
 export interface Condition {
@@ -65,11 +66,29 @@ export interface SceneEvent {
   preset: number;
 }
 
+export type SceneTarget = DeviceId | 'temperature' | 'humidity' | 'smoke';
+
+export interface SceneCheck {
+  at: number;
+  target: SceneTarget;
+  operator: Operator;
+  value: number;
+}
+
+export interface SceneFault {
+  at: number;
+  deviceId: DeviceId;
+  offline: boolean;
+}
+
 export interface SceneScript {
   id: string;
   name: string;
   duration: number;
   events: SceneEvent[];
+  checks?: SceneCheck[];
+  faults?: SceneFault[];
+  baselineRules?: Rule[];
 }
 
 export interface Snapshot {

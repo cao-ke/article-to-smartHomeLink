@@ -1,6 +1,6 @@
 import { DeviceId, Field, Rule, SceneScript, Snapshot, cloneRule } from '../core/Model';
 import { createSnapshot } from '../core/Defaults';
-import { ReplayResult, replayScript } from '../core/Replay';
+import { ReplayComparison, ReplayResult, compareScriptRules, replayScript } from '../core/Replay';
 import { TrialResult, trialRule } from '../core/RuleTrial';
 import { session } from '../platform/Session';
 import { Overview } from '../ui/Overview';
@@ -113,6 +113,16 @@ struct Index {
         onBack: () => this.go(3),
         onReplay: (script: SceneScript): ReplayResult => {
           const result = replayScript(script, session.dormitory.state.rules);
+          if (!result.error) this.scroller.scrollEdge(Edge.Top);
+          return result;
+        },
+        onBaseline: (id: string): string => {
+          const error = session.dormitory.saveBaseline(id);
+          if (!error) session.commit();
+          return error;
+        },
+        onCompare: (script: SceneScript): ReplayComparison => {
+          const result = compareScriptRules(script, session.dormitory.state.rules);
           if (!result.error) this.scroller.scrollEdge(Edge.Top);
           return result;
         },

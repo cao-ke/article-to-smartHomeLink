@@ -1,8 +1,9 @@
-import { SceneEvent, SceneScript } from '../core/Model';
-import { MAX_SCENE_EVENTS, demoScript } from '../core/Scenarios';
+import { SceneCheck, SceneEvent, SceneFault, SceneScript } from '../core/Model';
+import { MAX_SCENE_EVENTS, demoScript, faultDemoScript } from '../core/Scenarios';
 import { PRESETS } from '../core/Simulator';
-import { ReplayResult } from '../core/Replay';
+import { ComparisonRow, ReplayComparison, ReplayResult } from '../core/Replay';
 import { ReplayChart } from './ReplayChart';
+import { CheckDraft, FaultDraft, SceneExtrasEditor } from './SceneExtrasEditor';
 import { ACCENT, CARD, DARK, DANGER, INK, MUTED, SOFT } from './Theme';
 
 interface EventDraft {
@@ -28,16 +29,22 @@ export struct ScenariosPanel {
   @State name: string = '';
   @State duration: string = '';
   @State events: EventDraft[] = [];
+  @State checks: CheckDraft[] = [];
+  @State faults: FaultDraft[] = [];
   @State error: string = '';
   @State pendingDelete: string = '';
-  @State result: ReplayResult = { name: '', error: '', samples: [] };
+  @State result: ReplayResult = { name: '', error: '', samples: [], checks: [] };
+  @State comparison: ComparisonRow[] = [];
   private editingId: string = '';
   private nextKey: number = 0;
   onBack: () => void = () => {};
   onSave: (script: SceneScript) => string = () => '保存不可用';
   onDelete: (id: string) => void = () => {};
   onReplay: (script: SceneScript) => ReplayResult =
-    () => ({ name: '', error: '重放不可用', samples: [] });
+    () => ({ name: '', error: '重放不可用', samples: [], checks: [] });
+  onBaseline: (id: string) => string = () => '保存基线不可用';
+  onCompare: (script: SceneScript) => ReplayComparison =
+    () => ({ error: '规则对比不可用', current: { name: '', error: '', samples: [], checks: [] }, rows: [] });
 
   private edit(script?: SceneScript): void {
     this.editingId = script?.id ?? '';
@@ -46,6 +53,10 @@ export struct ScenariosPanel {
     this.events = script?.events.map((item: SceneEvent): EventDraft =>
       ({ key: this.nextKey++, minute: item.at.toString(), preset: item.preset })) ??
       [{ key: this.nextKey++, minute: '0', preset: 0 }];
+    this.checks = (script?.checks ?? []).map((item: SceneCheck): CheckDraft =>
+      ({ minute: item.at.toString(), target: item.target, operator: item.operator, value: item.value.toString() }));
+    this.faults = (script?.faults ?? []).map((item: SceneFault): FaultDraft =>
+      ({ minute: item.at.toString(), deviceId: item.deviceId, offline: item.offline }));
     this.error = '';
     this.editing = true;
   }
@@ -66,13 +77,23 @@ export struct ScenariosPanel {
   }
 
   private save(): void {
-    if (!/^\d+$/.test(this.duration.trim()) || this.events.some(item => !/^\d+$/.test(item.minute.trim()))) {
-      this.error = '请输入整数分钟，包括重放时长和每项事件时间';
+    if (!/^\d+$/.test(this.duration.trim()) || this.events.some(item => !/^\d+$/.test(item.minute.trim())) ||
+      this.checks.some(item => !/^\d+$/.test(item.minute.trim())) ||
+      this.faults.some(item => !/^\d+$/.test(item.minute.trim()))) {
+      this.error = '请输入整数分钟，包括时长、预设事件、验收点和故障事件';
+      return;
+    }
+    if (this.checks.some(item => !/^\d+(\.\d+)?$/.test(item.value.trim()))) {
+      this.error = '请填写验收点的预期读数';
       return;
     }
     const script: SceneScript = {
       id: this.editingId, name: this.name, duration: Number(this.duration),
-      events: this.events.map((item: EventDraft): SceneEvent => ({ at: Number(item.minute), preset: item.preset }))
+      events: this.events.map((item: EventDraft): SceneEvent => ({ at: Number(item.minute), preset: item.preset })),
+      checks: this.checks.map((item: CheckDraft): SceneCheck =>
+        ({ at: Number(item.minute), target: item.target, operator: item.operator, value: Number(item.value) })),
+      faults: this.faults.map((item: FaultDraft): SceneFault =>
+        ({ at: Number(item.minute), deviceId: item.deviceId, offline: item.offline }))
     };
     this.error = this.onSave(script);
     if (!this.error) this.editing = false;
@@ -81,6 +102,15 @@ export struct ScenariosPanel {
   private replay(script: SceneScript): void {
     this.result = this.onReplay(script);
     this.error = this.result.error;
+    this.comparison = [];
+  }
+
+  private compare(script: SceneScript): void {
+    const compared = this.onCompare(script);
+    this.error = compared.error;
+    if (compared.error) return;
+    this.result = compared.current;
+    this.comparison = compared.rows;
   }
 
   @Builder
@@ -116,6 +146,11 @@ export struct ScenariosPanel {
           this.events = this.events.concat(item);
         })
       }
+      SceneExtrasEditor({
+        checks: this.checks, faults: this.faults,
+        onChecks: (checks: CheckDraft[]) => this.checks = checks,
+        onFaults: (faults: FaultDraft[]) => this.faults = faults
+      })
       if (this.error) {
         Text(this.error).fontSize(13).fontColor(DANGER)
       }
@@ -131,6 +166,26 @@ export struct ScenariosPanel {
 
   private describe(script: SceneScript): string {
     return script.events.map(event => event.at + ' 分 ' + PRESETS[event.preset].name).join(' · ');
+  }
+
+  @Builder
+  comparisonTable() {
+    Column({ space: 9 }) {
+      Text('规则对比 · ' + this.result.name).fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK)
+      Text('两套规则重放同一脚本。下方曲线使用当前规则。').fontSize(12).fontColor(MUTED)
+      Row({ space: 6 }) {
+        Text('指标').layoutWeight(2).fontSize(12).fontColor(MUTED)
+        Text('基线规则').layoutWeight(1).fontSize(12).fontColor(MUTED)
+        Text('当前规则').layoutWeight(1).fontSize(12).fontColor(MUTED)
+      }.width('100%')
+      ForEach(this.comparison, (row: ComparisonRow) => {
+        Row({ space: 6 }) {
+          Text(row.label).layoutWeight(2).fontSize(13).fontColor(INK)
+          Text(row.baseline).layoutWeight(1).fontSize(13).fontColor(INK)
+          Text(row.current).layoutWeight(1).fontSize(13).fontColor(INK)
+        }.width('100%')
+      }, (row: ComparisonRow, index: number) => index + ':' + row.label + row.baseline + row.current)
+    }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(CARD).borderRadius(15)
   }
 
   build() {
@@ -154,10 +209,22 @@ export struct ScenariosPanel {
             Button('用作模板').quietButton().onClick(() => this.edit(demoScript()))
           }.width('100%')
         }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(CARD).borderRadius(15)
+        Column({ space: 8 }) {
+          Text('排风扇离线演练').fontSize(17).fontWeight(FontWeight.Bold).fontColor(INK)
+          Text('烟雾触发时排风扇离线，第 4 分钟恢复。第 0 分钟的排风验收预期会失败。')
+            .fontSize(13).fontColor(MUTED)
+          Row({ space: 8 }) {
+            Button('重放故障').mainButton().onClick(() => this.replay(faultDemoScript()))
+            Button('用作模板').quietButton().onClick(() => this.edit(faultDemoScript()))
+          }.width('100%')
+        }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(CARD).borderRadius(15)
         if (this.error) {
           Text(this.error).fontSize(13).fontColor(DANGER)
         }
         if (this.result.samples.length > 0) {
+          if (this.comparison.length > 0) {
+            this.comparisonTable()
+          }
           ReplayChart({ result: this.result })
         }
         if (this.scripts.length > 0) {
@@ -167,6 +234,8 @@ export struct ScenariosPanel {
           Column({ space: 8 }) {
             Text(script.name).fontSize(17).fontWeight(FontWeight.Medium).fontColor(INK)
             Text(this.describe(script) + ' · 共 ' + script.duration + ' 分钟').fontSize(13).fontColor(MUTED)
+            Text((script.checks?.length ?? 0) + ' 项验收 · ' + (script.faults?.length ?? 0) + ' 项故障事件')
+              .fontSize(12).fontColor(MUTED)
             if (this.pendingDelete === script.id) {
               Row({ space: 7 }) {
                 Text('删除此脚本？').fontSize(13).fontColor(DANGER).layoutWeight(1)
@@ -181,6 +250,13 @@ export struct ScenariosPanel {
                 Button('重放').mainButton().onClick(() => this.replay(script))
                 Button('编辑').quietButton().onClick(() => this.edit(script))
                 Button('删除').quietButton().onClick(() => this.pendingDelete = script.id)
+              }.width('100%')
+              Row({ space: 7 }) {
+                Button(script.baselineRules ? '更新基线' : '保存规则基线').quietButton()
+                  .onClick(() => this.error = this.onBaseline(script.id))
+                if (script.baselineRules) {
+                  Button('对比基线与当前规则').quietButton().onClick(() => this.compare(script))
+                }
               }.width('100%')
             }
           }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(CARD).borderRadius(15)

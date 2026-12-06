@@ -23,13 +23,13 @@ export function copyEnvironment(value: Environment): Environment {
 
 export function advanceEnvironment(environment: Environment, devices: Device[]): void {
   environment.minute = (environment.minute + 1) % 1440;
-  if (devices.some((device: Device) => device.id === 'ac' && device.on) && environment.temperature > 22) {
+  if (devices.some((device: Device) => device.id === 'ac' && device.on && !device.offline) && environment.temperature > 22) {
     environment.temperature = Math.max(22, Math.round((environment.temperature - 0.4) * 10) / 10);
   }
-  if (devices.some((device: Device) => device.id === 'humidifier' && device.on) && environment.humidity < 65) {
+  if (devices.some((device: Device) => device.id === 'humidifier' && device.on && !device.offline) && environment.humidity < 65) {
     environment.humidity = Math.min(65, Math.round((environment.humidity + 0.8) * 10) / 10);
   }
-  if (devices.some((device: Device) => device.id === 'fan' && device.on)) {
+  if (devices.some((device: Device) => device.id === 'fan' && device.on && !device.offline)) {
     environment.smoke = Math.max(0, environment.smoke - 8);
   }
 }
