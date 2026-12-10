@@ -31,7 +31,11 @@
 
 ## 运行录屏
 
-[观看「智舍联动」实际运行录屏（MP4，约 19 MB）](docs/videos/dormitory-demo.mp4)
+智舍联动实际运行录屏，时长约 1 分钟。
+
+https://github.com/user-attachments/assets/66532e47-9d50-4dee-a9de-2919a72096c6
+
+[在演示页播放](https://github.com/cao-ke/article-to-smartHomeLink/issues/1) · [压缩版 MP4（9.33 MB）](docs/videos/dormitory-demo-preview.mp4) · [原版 MP4（19.07 MB）](docs/videos/dormitory-demo.mp4)
 
 ## 安装方法
 
