@@ -2,7 +2,9 @@ import { SceneCheck, SceneEvent, SceneFault, SceneScript } from '../core/Model';
 import { MAX_SCENE_EVENTS, demoScript, faultDemoScript } from '../core/Scenarios';
 import { PRESETS } from '../core/Simulator';
 import { ComparisonRow, ReplayComparison, ReplayResult } from '../core/Replay';
+import { DEFAULT_TARIFF, emptyEnergy } from '../core/Energy';
 import { ReplayChart } from './ReplayChart';
+import { ReplayEnergyPanel } from './ReplayEnergyPanel';
 import { CheckDraft, FaultDraft, SceneExtrasEditor } from './SceneExtrasEditor';
 import { ACCENT, CARD, DARK, DANGER, INK, MUTED, SOFT } from './Theme';
 
@@ -33,18 +35,20 @@ export struct ScenariosPanel {
   @State faults: FaultDraft[] = [];
   @State error: string = '';
   @State pendingDelete: string = '';
-  @State result: ReplayResult = { name: '', error: '', samples: [], checks: [] };
+  @State result: ReplayResult = { name: '', error: '', samples: [], checks: [], energy: emptyEnergy() };
   @State comparison: ComparisonRow[] = [];
+  @State baselineWattMinutes: number | undefined = undefined;
+  @State tariff: string = DEFAULT_TARIFF.toFixed(2);
   private editingId: string = '';
   private nextKey: number = 0;
   onBack: () => void = () => {};
   onSave: (script: SceneScript) => string = () => '保存不可用';
   onDelete: (id: string) => void = () => {};
   onReplay: (script: SceneScript) => ReplayResult =
-    () => ({ name: '', error: '重放不可用', samples: [], checks: [] });
+    () => ({ name: '', error: '重放不可用', samples: [], checks: [], energy: emptyEnergy() });
   onBaseline: (id: string) => string = () => '保存基线不可用';
   onCompare: (script: SceneScript) => ReplayComparison =
-    () => ({ error: '规则对比不可用', current: { name: '', error: '', samples: [], checks: [] }, rows: [] });
+    () => ({ error: '规则对比不可用', current: { name: '', error: '', samples: [], checks: [], energy: emptyEnergy() }, rows: [] });
 
   private edit(script?: SceneScript): void {
     this.editingId = script?.id ?? '';
@@ -103,14 +107,15 @@ export struct ScenariosPanel {
     this.result = this.onReplay(script);
     this.error = this.result.error;
     this.comparison = [];
+    this.baselineWattMinutes = undefined;
   }
 
   private compare(script: SceneScript): void {
     const compared = this.onCompare(script);
     this.error = compared.error;
-    if (compared.error) return;
     this.result = compared.current;
     this.comparison = compared.rows;
+    this.baselineWattMinutes = compared.baselineEnergy?.wattMinutes;
   }
 
   @Builder
@@ -191,14 +196,35 @@ export struct ScenariosPanel {
   build() {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
-        Button('返回仿真').quietButton().onClick(() => this.onBack())
+        if (!this.editing && this.result.samples.length > 0) {
+          Button('返回脚本列表').quietButton().onClick(() => {
+            this.result = { name: '', error: '', samples: [], checks: [], energy: emptyEnergy() };
+            this.comparison = [];
+            this.baselineWattMinutes = undefined;
+            this.error = '';
+          })
+        } else {
+          Button('返回仿真').quietButton().onClick(() => this.onBack())
+        }
         Blank()
-        if (!this.editing) {
+        if (!this.editing && this.result.samples.length === 0) {
           Button('新建脚本').mainButton().onClick(() => this.edit())
         }
       }.width('100%')
       if (this.editing) {
         this.editor()
+      } else if (this.result.samples.length > 0) {
+        if (this.error) {
+          Text(this.error).fontSize(13).fontColor(DANGER)
+        }
+        ReplayEnergyPanel({
+          name: this.result.name, energy: this.result.energy, baselineWattMinutes: this.baselineWattMinutes,
+          tariff: $tariff
+        })
+        if (this.comparison.length > 0) {
+          this.comparisonTable()
+        }
+        ReplayChart({ result: this.result })
       } else {
         Column({ space: 8 }) {
           Text('高温 → 无人 → 烟雾异常').fontSize(18).fontWeight(FontWeight.Bold).fontColor(INK)
@@ -220,12 +246,6 @@ export struct ScenariosPanel {
         }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(CARD).borderRadius(15)
         if (this.error) {
           Text(this.error).fontSize(13).fontColor(DANGER)
-        }
-        if (this.result.samples.length > 0) {
-          if (this.comparison.length > 0) {
-            this.comparisonTable()
-          }
-          ReplayChart({ result: this.result })
         }
         if (this.scripts.length > 0) {
           Text('已保存脚本').fontSize(19).fontWeight(FontWeight.Bold).fontColor(INK)

@@ -1,5 +1,6 @@
 import { Field, LogEntry, clock, formatValue } from '../core/Model';
 import { CheckResult, ReplayResult } from '../core/Replay';
+import { emptyEnergy } from '../core/Energy';
 import { ACCENT, CARD, DARK, DANGER, INK, MUTED, SOFT } from './Theme';
 
 const METRICS: Field[] = ['temperature', 'humidity', 'smoke'];
@@ -11,7 +12,7 @@ const BOTTOM: number = 24;
 
 @Component
 export struct ReplayChart {
-  @Prop @Watch('resultChanged') result: ReplayResult = { name: '', error: '', samples: [], checks: [] };
+  @Prop @Watch('resultChanged') result: ReplayResult = { name: '', error: '', samples: [], checks: [], energy: emptyEnergy() };
   @State metric: number = 0;
   @State selected: number = -1;
   private canvasReady: boolean = false;

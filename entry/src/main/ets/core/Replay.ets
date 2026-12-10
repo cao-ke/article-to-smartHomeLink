@@ -6,6 +6,7 @@ import { copyScript, sceneTargetName, sceneTargetValue, validateScript } from '.
 import { advanceEnvironment } from './Simulator';
 import { compareValue, evaluateRules } from './RuleEngine';
 import { writeLog } from './Logs';
+import { EnergySummary, emptyEnergy, recordEnergyMinute } from './Energy';
 
 export interface ReplayDevice {
   id: DeviceId;
@@ -35,10 +36,12 @@ export interface ReplayResult {
   error: string;
   samples: ReplaySample[];
   checks: CheckResult[];
+  energy: EnergySummary;
 }
 
 export function replayScript(script: SceneScript, rules: Rule[]): ReplayResult {
-  const result: ReplayResult = { name: script.name, error: validateScript(script), samples: [], checks: [] };
+  const result: ReplayResult = { name: script.name, error: validateScript(script), samples: [], checks: [],
+    energy: emptyEnergy() };
   if (result.error) return result;
 
   const ordered = copyScript(script);
@@ -49,7 +52,11 @@ export function replayScript(script: SceneScript, rules: Rule[]): ReplayResult {
   const faults = ordered.faults ?? [];
   let nextFault = 0;
   for (let minute = 0; minute <= ordered.duration; minute++) {
-    if (minute > 0) advanceEnvironment(state.environment, state.devices);
+    if (minute > 0) {
+      // 刚结束的一分钟使用上个采样点执行规则后的设备状态。
+      recordEnergyMinute(result.energy, state.devices);
+      advanceEnvironment(state.environment, state.devices);
+    }
     state.elapsed = minute;
     const firstLogId = state.nextLog;
     while (faults[nextFault]?.at === minute) {
@@ -118,6 +125,7 @@ export interface ReplayComparison {
   error: string;
   current: ReplayResult;
   rows: ComparisonRow[];
+  baselineEnergy?: EnergySummary;
 }
 
 export function compareScriptRules(script: SceneScript, rules: Rule[]): ReplayComparison {
@@ -129,6 +137,7 @@ export function compareScriptRules(script: SceneScript, rules: Rule[]): ReplayCo
     return result;
   }
   const baseline = replayScript(script, script.baselineRules);
+  result.baselineEnergy = baseline.energy;
   result.rows = [
     {
       label: '验收通过', baseline: passedChecks(baseline), current: passedChecks(current)

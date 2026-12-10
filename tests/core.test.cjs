@@ -11,6 +11,7 @@ const { compare, matches } = require('./RuleEngine');
 const { trialRule } = require('./RuleTrial');
 const { compareScriptRules, replayScript } = require('./Replay');
 const { demoScript, faultDemoScript } = require('./Scenarios');
+const { DEFAULT_TARIFF, estimatedCost, kilowattHours, parseTariff } = require('./Energy');
 
 function device(app, id) {
   return app.state.devices.find((item) => item.id === id);
@@ -87,6 +88,82 @@ test('场景重放可重复生成读数和事件，也能用改动后的规则�
   assert.deepEqual(app.state, original);
   const noCooling = app.state.rules.filter((item) => item.id !== 'cool');
   assert.equal(replayScript(demoScript(), noCooling).samples[4].temperature, 33);
+});
+
+test('首分钟的状态产生电量，结束时刚开启的设备尚未耗电', () => {
+  const rules = createSnapshot().rules;
+  const script = { id: '', name: '边界', duration: 1, events: [{ at: 0, preset: 3 }] };
+  const first = replayScript(script, rules);
+  assert.equal(first.energy.wattMinutes, 900);
+  const last = replayScript({ ...script, events: [{ at: 1, preset: 3 }] }, rules);
+  assert.equal(last.samples[1].devices.find(item => item.id === 'ac').on, true);
+  assert.equal(last.energy.wattMinutes, 0);
+});
+
+test('一小时内五种执行器按教学功率耗电，窗帘保持展开不累计', () => {
+  const watts = { ac: 900, light: 12, humidifier: 30, fan: 40, alarm: 6, curtain: 0 };
+  const app = new Dormitory();
+  assert.equal(app.saveRule(draft({
+    conditions: [{ field: 'occupied', operator: 'eq', value: 1 }],
+    actions: Object.keys(watts).map(deviceId => ({ deviceId, on: true }))
+  })), '');
+  const script = { id: '', name: '满载', duration: 60, events: [{ at: 0, preset: 0 }] };
+  const { energy, samples } = replayScript(script, app.state.rules);
+  assert.ok(samples[60].devices.every(item => item.on));
+  assert.equal(energy.devices.length, 6);
+  for (const [id, power] of Object.entries(watts)) {
+    const row = energy.devices.find(item => item.id === id);
+    assert.equal(row.watts, power, id);
+    assert.equal(row.minutes, id === 'curtain' ? 0 : 60, id);
+    assert.equal(row.wattMinutes, power * 60, id);
+  }
+  assert.equal(energy.wattMinutes, 59280);
+  assert.equal(kilowattHours(energy.wattMinutes), 0.988);
+});
+
+test('烟雾保护中的故障设备离线时停计，恢复运行后续计', () => {
+  const { energy } = replayScript(faultDemoScript(), createSnapshot().rules);
+  const fan = energy.devices.find(item => item.id === 'fan');
+  const alarm = energy.devices.find(item => item.id === 'alarm');
+  assert.equal(fan.minutes, 11);
+  assert.equal(fan.wattMinutes, 440);
+  assert.equal(alarm.minutes, 13);
+  assert.equal(alarm.wattMinutes, 78);
+  // 烟雾预设还会开启 12 W 的照明，持续整个 15 分钟。
+  assert.equal(energy.wattMinutes, 698);
+});
+
+test('比较停用制冷前后的电量和验收结果，重放保留现场与基线', () => {
+  const app = new Dormitory();
+  assert.equal(app.saveScript(demoScript()), '');
+  const script = app.state.scripts[0];
+  assert.equal(app.saveBaseline(script.id), '');
+  app.toggleRule('cool');
+  const before = structuredClone(app.state);
+  const compared = compareScriptRules(script, app.state.rules);
+  assert.equal(compared.error, '');
+  const baseline = compared.baselineEnergy.wattMinutes;
+  const current = compared.current.energy.wattMinutes;
+  assert.equal(baseline, 5074);
+  assert.equal(current, 574);
+  assert.equal(kilowattHours(current - baseline), -0.075);
+  const check = compared.rows.find(item => item.label === '验收通过');
+  assert.equal(check.baseline, '6 / 6');
+  assert.equal(check.current, '5 / 6');
+  assert.deepEqual(app.state, before);
+});
+
+test('电价只改变费用换算，支持零价并保留小额电费精度', () => {
+  assert.equal(DEFAULT_TARIFF, 0.6);
+  assert.equal(parseTariff('0'), 0);
+  assert.equal(parseTariff(' 0.1234 '), 0.1234);
+  assert.equal(parseTariff('10.0000'), 10);
+  for (const invalid of ['', ' ', 'NaN', '0.12345', '1e0', '-0.1', '10.01', '六毛']) {
+    assert.equal(parseTariff(invalid), undefined, invalid);
+  }
+  assert.equal(estimatedCost(12, 0), 0);
+  assert.ok(Math.abs(estimatedCost(12, DEFAULT_TARIFF) - 0.00012) < 1e-12);
+  assert.equal(estimatedCost(60000, 1.25), 1.25);
 });
 
 test('场景脚本拒绝同分钟事件和越界时间，支持编辑、删除和跨版本恢复', () => {
