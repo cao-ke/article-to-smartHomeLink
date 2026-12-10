@@ -19,6 +19,20 @@
 - **烟雾保护**在烟雾达到 80 ppm 时开启报警器和排风扇。保护期间可以覆盖手动锁定，并阻止普通规则或手动操作关闭两台设备。
 - **日志与本地存档**记录手动操作、实际条件值、执行结果和失败原因，支持按类型筛选和确认清空。应用保存设备及锁定状态、环境、规则及启停状态、冷却记录、场景脚本及规则基线、日志和自动推进设置。
 
+## 运行截图
+
+| 场景总览 | 设备管理 | 规则管理 |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" alt="场景总览，展示实时读数和运行设备" width="240"></a> | <a href="docs/screenshots/devices.png"><img src="docs/screenshots/devices.png" alt="设备管理，展示传感器读数和设备开关" width="240"></a> | <a href="docs/screenshots/rules.png"><img src="docs/screenshots/rules.png" alt="规则管理，展示烟雾安全联动和普通规则状态" width="240"></a> |
+
+| 环境仿真 | 日志中心 | 回放用电估算 |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/simulation.png"><img src="docs/screenshots/simulation.png" alt="环境仿真，展示场景预设、时间和环境变量" width="240"></a> | <a href="docs/screenshots/logs.png"><img src="docs/screenshots/logs.png" alt="日志中心，展示分类和操作记录" width="240"></a> | <a href="docs/screenshots/energy-replay.png"><img src="docs/screenshots/energy-replay.png" alt="场景脚本回放，展示总用电、预计电费和温度趋势" width="240"></a> |
+
+## 运行录屏
+
+[观看「智舍联动」实际运行录屏（MP4，约 19 MB）](docs/videos/dormitory-demo.mp4)
+
 ## 安装方法
 
 技术栈为 HarmonyOS Stage、ArkTS 和 ArkUI。工程配置的目标及兼容版本均为 HarmonyOS 5.0.5（API 17）。本地构建使用 DevEco Studio 5.0.13.240。
